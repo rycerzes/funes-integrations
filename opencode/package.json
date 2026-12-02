@@ -1,35 +1,11 @@
 {
-  "name": "opencode-funes",
-  "version": "0.4.0",
-  "description": "funes integration for OpenCode: recall tools and per-turn indexing",
-  "author": "Dávid Balatoni <balcsida@gmail.com>",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/balcsida/opencode-funes.git"
-  },
-  "homepage": "https://github.com/balcsida/opencode-funes",
-  "bugs": "https://github.com/balcsida/opencode-funes/issues",
-  "keywords": [
-    "opencode",
-    "opencode-plugin",
-    "funes",
-    "memory",
-    "mcp"
-  ],
+  "name": "funes-opencode",
+  "private": true,
+  "version": "0.1.0",
   "type": "module",
-  "exports": "./plugin.ts",
-  "bin": {
-    "opencode-funes": "src/cli.ts"
-  },
-  "files": [
-    "*.ts",
-    "setup",
-    "manifest.json",
-    "src",
-    "README.md"
-  ],
+  "description": "OpenCode plugin: recall over past AI-assistant sessions through `funes mcp`, and per-turn indexing of every session into that memory.",
   "scripts": {
-    "test": "bun test",
+    "test": "sh test/run.sh",
     "typecheck": "tsc --noEmit",
     "smoke": "sh scripts/smoke"
   },
