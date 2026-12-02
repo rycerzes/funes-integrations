@@ -17,12 +17,14 @@
     "mcp"
   ],
   "type": "module",
-  "exports": "./opencode/plugin.ts",
+  "exports": "./plugin.ts",
   "bin": {
     "opencode-funes": "src/cli.ts"
   },
   "files": [
-    "opencode",
+    "*.ts",
+    "setup",
+    "manifest.json",
     "src",
     "README.md"
   ],

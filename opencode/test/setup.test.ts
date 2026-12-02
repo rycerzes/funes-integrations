@@ -15,7 +15,7 @@ async function installed(extra: Record<string, string> = {}) {
   cleanups.push(() => rm(tmp, { recursive: true, force: true }));
   const home = join(tmp, "home");
   const bundle = join(home, ".funes/agents/opencode");
-  await cp(join(import.meta.dir, "../opencode"), bundle, { recursive: true });
+  await cp(join(import.meta.dir, ".."), bundle, { recursive: true, filter: from => !/[/\\](node_modules|\.smoke)$/.test(from) });
   const funes = join(tmp, "fake funes");
   await writeFile(funes, "#!/bin/sh\n");
   await chmod(funes, 0o755);

@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { itemsV1, itemsV2, sourceSqlite, turnsOf, type MessageV2 } from "../opencode/core";
+import { itemsV1, itemsV2, sourceSqlite, turnsOf, type MessageV2 } from "../core";
 import { messages, messagesV2, row } from "./fixtures";
 
 const seqs = (turns: ReturnType<typeof turnsOf>) => turns.map(t => [t.turn_uuid, t.seq]);

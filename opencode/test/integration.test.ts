@@ -5,8 +5,8 @@ import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } fro
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { backfill, emit, index, sourceV1, sourceV2, type SessionV2 } from "../opencode/core";
-import type installed from "../opencode/plugin";
+import { backfill, emit, index, sourceV1, sourceV2, type SessionV2 } from "../core";
+import type installed from "../plugin";
 import { messages, messagesV2, session } from "./fixtures";
 
 const cleanups: Array<() => unknown> = [];
@@ -34,7 +34,7 @@ async function fixture(count = 1, { memory = "", setup = true, v2 = false, pid =
   const directory = join(tmp, "project");
   const bundle = join(home, ".funes/agents/opencode");
   const spool = join(home, ".funes/spool/opencode");
-  await cp(join(import.meta.dir, "../opencode"), bundle, { recursive: true });
+  await cp(join(import.meta.dir, ".."), bundle, { recursive: true, filter: from => !/[/\\](node_modules|\.smoke)$/.test(from) });
   const binary = join(tmp, "fake funes");
   await writeFile(binary, `#!${process.execPath}
 import { appendFileSync, existsSync, readFileSync, readdirSync, unlinkSync } from "node:fs";

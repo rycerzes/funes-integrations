@@ -2,7 +2,7 @@
 import { parseArgs } from "node:util";
 import { isAbsolute } from "node:path";
 import { createOpencodeClient } from "@opencode-ai/sdk";
-import { backfill, sourceV1, sourceV2 } from "../opencode/core";
+import { backfill, sourceV1, sourceV2 } from "../core";
 
 try {
   const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true,

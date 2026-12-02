@@ -50,7 +50,7 @@ async function home(model: URL) {
   for (const dir of [...Object.values(dirs), project]) await mkdir(dir, { recursive: true });
   Bun.spawnSync(["git", "init", "-q"], { cwd: project });
   const bundle = join(dirs.HOME, ".funes/agents/opencode");
-  await cp(join(import.meta.dir, "../opencode"), bundle, { recursive: true });
+  await cp(join(import.meta.dir, ".."), bundle, { recursive: true, filter: from => !/[/\\](node_modules|\.smoke)$/.test(from) });
   const spool = join(dirs.HOME, ".funes/spool/opencode");
   const imported = join(tmp, "imported.jsonl");
   const funes = join(tmp, "funes");

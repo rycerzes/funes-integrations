@@ -1,5 +1,5 @@
 import type { Session, SessionMessagesResponse } from "@opencode-ai/sdk";
-import type { MessageV2, Row, SessionV2 } from "../opencode/core";
+import type { MessageV2, Row, SessionV2 } from "../core";
 
 export const row: Row = { id: "ses_one", directory: "/work/project", updated: 1000 };
 
