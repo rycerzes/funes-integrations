@@ -3,13 +3,16 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { itemsV1, itemsV2, sourceSqlite, turnsOf, type MessageV2 } from "../core";
-import { messages, messagesV2, row } from "./fixtures";
+import { itemsV2, sourceSqlite, turnsOf, type MessageV2 } from "../core";
+import { messages, row } from "./fixtures";
+
+// The assistant message of the fixture, to vary.
+const answer = () => structuredClone(messages[1]) as Extract<MessageV2, { type: "assistant" }>;
 
 const seqs = (turns: ReturnType<typeof turnsOf>) => turns.map(t => [t.turn_uuid, t.seq]);
 
 test("a finished message becomes one turn of the funes turns format", () => {
-  expect(turnsOf(row, itemsV1(messages))).toEqual([
+  expect(turnsOf(row, itemsV2(messages))).toEqual([
     { format: 1, session_id: "ses_one", cwd: "/work/project", turn_uuid: "msg_001", seq: 0, ts: "1970-01-01T00:00:01.000Z", role: "user",
       blocks: [{ block_type: "text", text: "Explain this project" }], harness: "opencode" },
     { format: 1, session_id: "ses_one", cwd: "/work/project", turn_uuid: "msg_002", parent_uuid: "msg_001", seq: 1, ts: "1970-01-01T00:00:02.000Z", role: "assistant",
@@ -24,13 +27,9 @@ test("a finished message becomes one turn of the funes turns format", () => {
   ]);
 });
 
-test("OpenCode 2 serves the exchange as one object a message, and the turns are the same", () => {
-  expect(turnsOf(row, itemsV2(messagesV2))).toEqual(turnsOf(row, itemsV1(messages)));
-});
-
-test("OpenCode 2: synthetic text is the user's, unfinished answers and tools wait, the rest is skipped", () => {
+test("synthetic text is the user's, unfinished answers and tools wait, the rest is skipped", () => {
   const input: MessageV2[] = [
-    ...messagesV2,
+    ...messages,
     { type: "synthetic", id: "msg_003", text: "Injected", time: { created: 3500 } },
     { type: "idle", id: "msg_004", time: { created: 3600 } },
     { type: "assistant", id: "msg_005", time: { created: 4000 }, content: [{ type: "text", text: "still streaming" }] },
@@ -45,60 +44,51 @@ test("OpenCode 2: synthetic text is the user's, unfinished answers and tools wai
 });
 
 test("unfinished and empty messages take no seq, so the counter stays dense", () => {
-  const input = structuredClone(messages);
-  const incomplete = structuredClone(input[1]);
-  incomplete.info.id = "msg_000";
-  if (incomplete.info.role === "assistant") delete incomplete.info.time.completed;
-  const empty = structuredClone(input[0]);
-  empty.info.id = "msg_empty";
-  empty.parts = [];
-  input.splice(1, 0, incomplete, empty);
-  expect(seqs(turnsOf(row, itemsV1(input)))).toEqual([["msg_001", 0], ["msg_002", 1]]);
-  const part = input[3].parts[1];
-  if (part.type === "tool") part.state = { status: "running", input: {}, time: { start: 1 } };
-  expect(turnsOf(row, itemsV1(input))).toHaveLength(1);
-  if (part.type === "tool") part.state = { status: "pending", input: {}, raw: "" };
-  expect(turnsOf(row, itemsV1(input))).toHaveLength(1);
+  const [user, done] = structuredClone(messages);
+  const incomplete = answer();
+  incomplete.id = "msg_000";
+  delete incomplete.time.completed;
+  const empty: MessageV2 = { type: "user", id: "msg_empty", time: { created: 1500 } };
+  expect(seqs(turnsOf(row, itemsV2([user, incomplete, empty, done])))).toEqual([["msg_001", 0], ["msg_002", 1]]);
+  const running = answer();
+  running.content[1] = { type: "tool", id: "call_one", name: "read", state: { status: "running" } };
+  expect(turnsOf(row, itemsV2([user, running]))).toHaveLength(1);
+  running.content[1] = { type: "tool", id: "call_one", name: "read", state: { status: "streaming" } };
+  expect(turnsOf(row, itemsV2([user, running]))).toHaveLength(1);
 });
 
 test("a message that finishes late takes the next seq, and the turns already emitted keep theirs", () => {
-  const [user, answer] = structuredClone(messages);
-  const late = structuredClone(answer);
-  late.info.id = "msg_000";
-  if (late.info.role === "assistant") delete late.info.time.completed;
+  const [user, done] = structuredClone(messages);
+  const late = answer();
+  late.id = "msg_000";
+  delete late.time.completed;
   const order: string[] = [];
-  expect(seqs(turnsOf(row, itemsV1([user, late, answer]), order))).toEqual([["msg_001", 0], ["msg_002", 1]]);
-  if (late.info.role === "assistant") late.info.time.completed = 5000;
-  expect(seqs(turnsOf(row, itemsV1([user, late, answer]), order))).toEqual([["msg_001", 0], ["msg_000", 2], ["msg_002", 1]]);
+  expect(seqs(turnsOf(row, itemsV2([user, late, done]), order))).toEqual([["msg_001", 0], ["msg_002", 1]]);
+  late.time.completed = 5000;
+  expect(seqs(turnsOf(row, itemsV2([user, late, done]), order))).toEqual([["msg_001", 0], ["msg_000", 2], ["msg_002", 1]]);
 });
 
 test("a message that replaces a reverted one never reuses its seq", () => {
-  const [user, answer] = structuredClone(messages);
+  const [user, done] = structuredClone(messages);
   const order: string[] = [];
-  turnsOf(row, itemsV1([user, answer]), order);
-  const retried = structuredClone(answer);
-  retried.info.id = "msg_003";
-  expect(seqs(turnsOf(row, itemsV1([user, retried]), order))).toEqual([["msg_001", 0], ["msg_003", 2]]);
+  turnsOf(row, itemsV2([user, done]), order);
+  const retried = answer();
+  retried.id = "msg_003";
+  expect(seqs(turnsOf(row, itemsV2([user, retried]), order))).toEqual([["msg_001", 0], ["msg_003", 2]]);
   expect(order).toEqual(["msg_001", "msg_002", "msg_003"]);
 });
 
 test("terminal assistant errors retain their final text", () => {
-  const input = structuredClone(messages);
-  if (input[1].info.role === "assistant") {
-    delete input[1].info.time.completed;
-    input[1].info.error = { name: "MessageAbortedError", data: { message: "cancelled" } };
-  }
-  expect(turnsOf(row, itemsV1(input))).toHaveLength(2);
+  const failed = answer();
+  delete failed.time.completed;
+  failed.error = { type: "aborted", message: "cancelled" };
+  expect(turnsOf(row, itemsV2([messages[0], failed]))).toHaveLength(2);
 });
 
-test("empty text, empty thinking and unsupported parts produce no turn", () => {
-  const input = structuredClone(messages);
-  input[1].parts = [
-    { id: "prt_empty", sessionID: "ses_one", messageID: "msg_002", type: "text", text: "" },
-    { id: "prt_thinking", sessionID: "ses_one", messageID: "msg_002", type: "reasoning", text: "", time: { start: 1, end: 2 } },
-    { id: "prt_step", sessionID: "ses_one", messageID: "msg_002", type: "step-start" },
-  ];
-  expect(turnsOf(row, itemsV1(input))).toHaveLength(1);
+test("empty text and empty thinking produce no turn", () => {
+  const blank = answer();
+  blank.content = [{ type: "text", text: "" }, { type: "reasoning", text: "" }];
+  expect(turnsOf(row, itemsV2([messages[0], blank]))).toHaveLength(1);
 });
 
 test("a shell command is a tool call named shell, and one still running waits", () => {
@@ -158,19 +148,7 @@ test("an attachment is named, and only a small text file keeps its contents", ()
   ]);
 });
 
-test("OpenCode 1 keeps a file part's name and a small text selection", () => {
-  const input = structuredClone(messages);
-  input[0].parts.push(
-    { id: "prt_file", sessionID: "ses_one", messageID: "msg_001", type: "file", mime: "text/markdown", filename: "README.md", url: "file:///work/README.md",
-      source: { type: "file", path: "README.md", text: { value: "# Title", start: 0, end: 7 } } },
-    { id: "prt_img", sessionID: "ses_one", messageID: "msg_001", type: "file", mime: "image/png", filename: "shot.png", url: "file:///work/shot.png" },
-  );
-  expect(turnsOf(row, itemsV1(input))[0].blocks.map(b => b.text)).toEqual([
-    "Explain this project", "[attachment] README.md (text/markdown)", "# Title", "[attachment] shot.png (image/png)",
-  ]);
-});
-
-test("OpenCode 2's database is read as the turns its API would serve", async () => {
+test("OpenCode's database is read as the turns its API would serve", async () => {
   const dir = await mkdtemp(join(tmpdir(), "opencode-funes-db-"));
   try {
     const db = new Database(join(dir, "opencode.db"));
@@ -190,11 +168,13 @@ test("OpenCode 2's database is read as the turns its API would serve", async () 
 });
 
 test("a tool call recorded without its input or output still makes two blocks funes can read", () => {
-  const input = structuredClone(messages);
-  const part = input[1].parts[1];
-  if (part.type === "tool") part.state = { status: "completed", title: "read", metadata: {}, time: { start: 1, end: 2 } } as unknown as typeof part.state;
-  expect(turnsOf(row, itemsV1(input))[1].blocks.slice(1, 3)).toEqual([
+  const bare = answer();
+  bare.content[1] = { type: "tool", id: "call_one", name: "read", state: { status: "completed", content: [] } as unknown as { status: "completed"; input: unknown; content: [] } };
+  bare.content[2] = { type: "tool", id: "call_two", name: "bash", state: { status: "error" } as unknown as { status: "error"; input: unknown; error: { message: string } } };
+  expect(turnsOf(row, itemsV2([messages[0], bare]))[1].blocks.slice(1, 5)).toEqual([
     { block_type: "tool_use", text: "{}", tool_name: "read", tool_use_id: "call_one" },
     { block_type: "tool_result", text: "", tool_name: "read", tool_use_id: "call_one" },
+    { block_type: "tool_use", text: "{}", tool_name: "bash", tool_use_id: "call_two" },
+    { block_type: "tool_result", text: "", tool_name: "bash", tool_use_id: "call_two" },
   ]);
 });

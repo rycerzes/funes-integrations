@@ -1,8 +1,7 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
 import { isAbsolute } from "node:path";
-import { createOpencodeClient } from "@opencode-ai/sdk";
-import { backfill, sourceV1, sourceV2 } from "../core";
+import { backfill, sourceV2 } from "../core";
 
 try {
   const { values, positionals } = parseArgs({ args: process.argv.slice(2), allowPositionals: true,
@@ -15,12 +14,10 @@ try {
   const password = process.env.OPENCODE_SERVER_PASSWORD;
   const username = process.env.OPENCODE_SERVER_USERNAME ?? "opencode";
   const headers = password ? { Authorization: `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}` } : undefined;
-  // OpenCode 2 serves its API under /api, where OpenCode 1 has nothing.
-  const v2 = (await fetch(new URL("/api/info", url), { headers })).ok;
-  if (values.all && !v2) throw new Error("OpenCode 1 backfill needs --directory; --all lists every project on OpenCode 2");
-  const source = v2 ? sourceV2(url, values.all ? undefined : values.directory, headers) : sourceV1(createOpencodeClient({ baseUrl: url.toString(), headers }), values.directory!);
-  const count = await backfill(source, values.out);
-  console.log(`Converted ${count} OpenCode ${v2 ? 2 : 1} sessions into ${values.out}. Index them with: funes index ${values.out}`);
+  // OpenCode 2 serves its API under /api; an older OpenCode has nothing there.
+  if (!(await fetch(new URL("/api/info", url), { headers })).ok) throw new Error(`${url} serves no OpenCode 2 API at /api/info`);
+  const count = await backfill(sourceV2(url, values.all ? undefined : values.directory, headers), values.out);
+  console.log(`Converted ${count} OpenCode sessions into ${values.out}. Index them with: funes index ${values.out}`);
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;

@@ -1,9 +1,8 @@
-import type { PluginInput, PluginModule } from "@opencode-ai/plugin";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { emit, index, publish, replace, sourceV1, sourceV2, type Source } from "./core";
+import { emit, index, publish, replace, sourceV2, type Source } from "./core";
 
 const here = import.meta.dirname;
 const LOG = join(here, "funes-sync.log");
@@ -30,9 +29,9 @@ const command = [funes, "mcp", ...(memory ? [memory] : [])];
 // funes adds its own version. An origin already set is kept in front.
 const environment = { HF_HUB_USER_AGENT_ORIGIN: [process.env.HF_HUB_USER_AGENT_ORIGIN, "funes; agent/opencode"].filter(Boolean).join("; ") };
 
-// What both OpenCodes share once they have handed over a source: from `start`, and again after a
-// session goes idle, the sessions changed since the last sweep are converted, then funes indexes
-// what was written. OpenCode 2's source lists every project, so a session whose own instance
+// Once the server is found: from `start`, and again after a session goes idle, the sessions
+// changed since the last sweep are converted, then funes indexes what was written. The source
+// lists every project, so a session whose own instance
 // never ran — a project not open, a hook that did not fire — is caught at the next turn. Every
 // event reaches every instance; converting a session twice is harmless, funes drops a turn it
 // holds. With a memory bound, what this host has indexed is published at the boundaries OpenCode
@@ -44,7 +43,7 @@ function sync(directory: string, source: Source) {
   let publishing = Boolean(memory);
   // When the last sweep to finish had started: the sessions unchanged since are funes's already.
   // funes drains the spool, so only a mark kept here can say so. One mark for the whole sweep —
-  // OpenCode 2 lists every project, and a mark per directory would import them again from each instance.
+  // the listing is every project, and a mark per directory would import them again from each instance.
   const mark = join(here, "swept", "all");
   // When the sweep in progress started, until the mark says so.
   let swept = 0;
@@ -148,7 +147,7 @@ function sync(directory: string, source: Source) {
   };
 }
 
-// OpenCode 2 hands a plugin no client. Sessions are read through the background service the
+// OpenCode hands a plugin no client. Sessions are read through the background service the
 // plugin runs in, which registers its URL and password in the XDG state directory
 // (packages/client/src/service.ts); another process's registration is not this server.
 function service(): { url: string; password?: string } | undefined {
@@ -198,18 +197,18 @@ async function standalone(): Promise<{ url: string; password?: string } | undefi
   return undefined;
 }
 
-// The OpenCode 2 plugin context (packages/plugin/src/promise), as far as it is used here.
+// The plugin context (packages/plugin/src/promise), as far as it is used here.
 type Context = {
   location: { directory: string };
   event: { subscribe(options?: { signal?: AbortSignal }): AsyncIterable<{ type: string; data?: { sessionID?: string; status?: { type: string } } }> };
   mcp: { transform(edit: (editor: { get(name: string): object | undefined; set(name: string, config: { type: "local"; command: string[]; environment?: Record<string, string> }): void }) => void): Promise<void> };
 };
 
-// The events that end a session's run in OpenCode 2, and the one its docs name for going idle.
+// The events that end a session's run, and the one OpenCode's docs name for going idle.
 const ENDED = new Set(["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted", "session.idle"]);
 
-// One default export for both: OpenCode 2 calls `setup`, OpenCode 1.18.29 and newer call `server`.
-const plugin: PluginModule & { id: string; setup(ctx: Context): Promise<(() => Promise<void>) | undefined> } = {
+// OpenCode loads the default export and calls its `setup`.
+const plugin: { id: string; setup(ctx: Context): Promise<(() => Promise<void>) | undefined> } = {
   id: "funes",
   async setup(ctx) {
     // Replayable: only registers when no `funes` server, disabled or custom, is configured.
@@ -249,28 +248,13 @@ const plugin: PluginModule & { id: string; setup(ctx: Context): Promise<(() => P
       const found = service() ?? await standalone();
       if (found) return attach(found);
       attempts++;
-      if (attempts === 1) log("no background service registration names this process, so sessions are not indexed until its server answers; OpenCode 2 reads them through the service it runs as");
+      if (attempts === 1) log("no background service registration names this process, so sessions are not indexed until its server answers; they are read through the service OpenCode runs as");
       if (attempts >= 60) return void log("giving up on finding this process's OpenCode server; sessions are not indexed");
       timer = setTimeout(() => { timer = undefined; void look(); }, 2000);
       timer.unref();
     };
     await look();
     return async () => { abort.abort(); clearTimeout(timer); await run?.dispose(); };
-  },
-  async server({ client, directory }: PluginInput) {
-    const run = spool ? sync(directory, sourceV1(client, directory)) : undefined;
-    if (!spool) log("no spool is recorded, so sessions are not indexed; install with `funes add opencode --from <bundle>`");
-    run?.start();
-    return {
-      config: async config => {
-        config.mcp ??= {};
-        config.mcp.funes ??= { type: "local", command, environment, enabled: true };
-      },
-      event: async ({ event }) => {
-        if (event.type === "session.idle") run?.idle(event.properties.sessionID);
-      },
-      dispose: async () => run?.dispose(),
-    };
   },
 };
 

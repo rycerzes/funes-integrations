@@ -1,4 +1,3 @@
-import type { OpencodeClient, SessionMessagesResponse } from "@opencode-ai/sdk";
 import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { mkdir, readFile, rename, utimes, writeFile } from "node:fs/promises";
@@ -7,11 +6,11 @@ import { dirname, join } from "node:path";
 type Block = { block_type: "text" | "thinking" | "tool_use" | "tool_result"; text: string; tool_name?: string; tool_use_id?: string };
 type Turn = { format: 1; session_id: string; cwd: string; turn_uuid: string; parent_uuid?: string; seq: number; ts: string; role: string; blocks: Block[]; harness: "opencode" };
 
-// A session as either OpenCode describes it, reduced to what a turns file needs.
+// A session as OpenCode describes it, reduced to what a turns file needs.
 export type Row = { id: string; directory: string; updated: number };
 // A finished message reduced to its turn: `blocks` is empty when nothing of it is kept.
 export type Item = { id: string; role: string; parent?: string; created: number; blocks: Block[] };
-// Where a project's sessions are read: OpenCode 1's SDK client, or OpenCode 2's HTTP API.
+// Where sessions are read: OpenCode's HTTP API, or its database while no server runs.
 export type Source = {
   list(signal?: AbortSignal): Promise<Row[]>;
   read(id: string, signal?: AbortSignal): Promise<{ session: Row; messages: Item[] }>;
@@ -69,31 +68,6 @@ function attachmentBlocks(file: { mime?: string; name?: string; data?: string; u
   return [{ block_type: "text", text: `[attachment] ${name} (${mime})` }, ...(body ? [{ block_type: "text" as const, text: body }] : [])];
 }
 
-// OpenCode 1: a message is its parts. Unfinished assistant messages, and messages with a tool
-// still pending or running, are left for a later snapshot.
-export function itemsV1(messages: SessionMessagesResponse): Item[] {
-  return messages.flatMap(({ info, parts }) => {
-    if (info.role === "assistant" && info.time.completed === undefined && !info.error) return [];
-    if (parts.some(p => p.type === "tool" && (p.state.status === "pending" || p.state.status === "running"))) return [];
-    const blocks: Block[] = [];
-    for (const part of parts) {
-      if ((part.type === "text" || part.type === "reasoning") && part.text) {
-        blocks.push({ block_type: part.type === "text" ? "text" : "thinking", text: part.text });
-      } else if (part.type === "tool" && (part.state.status === "completed" || part.state.status === "error")) {
-        const tool = { tool_name: part.tool, tool_use_id: part.callID };
-        // Whatever the store holds, a block without its text would have funes refuse the session.
-        blocks.push({ block_type: "tool_use", text: JSON.stringify(part.state.input ?? {}), ...tool },
-          { block_type: "tool_result", text: (part.state.status === "completed" ? part.state.output : part.state.error) ?? "", ...tool });
-      } else if (part.type === "file") {
-        const path = part.source && "path" in part.source ? part.source.path : undefined;
-        blocks.push(...attachmentBlocks({ mime: part.mime, name: part.filename || path, url: part.url, snippet: part.source?.text?.value }));
-      }
-    }
-    return [{ id: info.id, role: info.role, created: info.time.created, blocks,
-      ...(info.role === "assistant" && { parent: info.parentID }) }];
-  });
-}
-
 // OpenCode 2's wire shapes (packages/schema/src/session*.ts), reduced to what is read here.
 export type SessionV2 = { id: string; location: { directory: string }; time: { created: number; updated: number } };
 type ContentV2 = { type: "text"; text: string } | { type: "file"; uri: string; mime: string; name?: string };
@@ -133,8 +107,8 @@ function shellBlocks(message: ShellV2): Block[] {
 // and assistant text, reasoning and tools. An assistant message whose answer or tool has not
 // finished waits for a later snapshot, as does a shell command or compaction still running —
 // the summary and the output are final once, and a turn funes holds is not replaced. An
-// assistant turn's parent is the user message before it, which is what OpenCode 1 recorded;
-// a shell command or compaction takes that place once it is kept.
+// assistant turn's parent is the user message before it; a shell command or compaction takes
+// that place once it is kept.
 export function itemsV2(messages: MessageV2[]): Item[] {
   let parent: string | undefined;
   return messages.flatMap((message): Item[] => {
@@ -177,30 +151,6 @@ export function itemsV2(messages: MessageV2[]): Item[] {
     }
     return [{ ...item, role: "assistant", parent, blocks }];
   });
-}
-
-// OpenCode 1, through the client it hands its plugins or one made for its URL.
-export function sourceV1(client: OpencodeClient, directory: string): Source {
-  const query = { directory };
-  return {
-    async list(signal) {
-      // ponytail: bounds snapshots at 102400 sessions; raise if real projects reach it.
-      for (let limit = 100; limit <= 102_400; limit *= 2) {
-        // The pinned server supports limit; the published v1 query declaration omits it.
-        const query = { directory, limit };
-        const result = await client.session.list({ query, signal, throwOnError: true });
-        if (!result.data) throw new Error("OpenCode session listing returned no data");
-        if (result.data.length < limit) return result.data.map(s => ({ id: s.id, directory: s.directory, updated: s.time.updated }));
-      }
-      throw new Error("OpenCode session listing exceeds the 102400-session safety ceiling");
-    },
-    async read(id, signal) {
-      const session = await client.session.get({ path: { id }, query, signal, throwOnError: true });
-      const messages = await client.session.messages({ path: { id }, query, signal, throwOnError: true });
-      if (!session.data || !messages.data) throw new Error(`OpenCode session ${id} returned no data`);
-      return { session: { id: session.data.id, directory: session.data.directory, updated: session.data.time.updated }, messages: itemsV1(messages.data) };
-    },
-  };
 }
 
 // OpenCode 2, through its HTTP API: cursor-paged listings under /api, read whole.

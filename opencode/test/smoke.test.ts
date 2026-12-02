@@ -4,11 +4,10 @@ import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// Real OpenCode binaries of both lines, each installed with the bundle the way funes installs it
-// and driven through one prompt to a fake model, until funes is handed the session. Skipped
-// unless the binaries are named: `bun run smoke` fetches the pinned ones and names them.
-const V1 = process.env.OPENCODE_V1;
-const V2 = process.env.OPENCODE_V2;
+// A real OpenCode binary, installed with the bundle the way funes installs it and driven through
+// one prompt to a fake model, until funes is handed the session. Skipped unless the binary is
+// named: `bun run smoke` fetches the pinned one and names it.
+const OPENCODE_BIN = process.env.OPENCODE_BIN;
 const ANSWER = "Hello from the fake model";
 const PROMPT = "Say hello";
 
@@ -66,19 +65,10 @@ exit 0
     stdout: "pipe", stderr: "pipe",
   });
   if (added.exitCode !== 0) throw new Error(added.stderr.toString());
-  // The OpenCode 1 shape; OpenCode 2 reads it as well.
   await writeFile(join(dirs.XDG_CONFIG_HOME, "opencode/opencode.json"), JSON.stringify({
     autoupdate: false, share: "disabled",
     provider: { fake: { name: "Fake", npm: "@ai-sdk/openai-compatible", options: { baseURL: new URL("/v1", model).href, apiKey: "fake-key" }, models: { "fake-model": { name: "Fake Model" } } } },
   }));
-  // OpenCode 1 installs `@opencode-ai/plugin` beside its config with npm before it serves, and
-  // skips that when the package is declared, locked and node_modules exists (core/src/npm.ts).
-  // This plugin imports nothing at runtime, so an empty node_modules is enough to skip it.
-  const config = join(dirs.XDG_CONFIG_HOME, "opencode");
-  const declared = { "@opencode-ai/plugin": process.env.OPENCODE_V1_PLUGIN_VERSION ?? "*" };
-  await mkdir(join(config, "node_modules"), { recursive: true });
-  await writeFile(join(config, "package.json"), JSON.stringify({ dependencies: declared }));
-  await writeFile(join(config, "package-lock.json"), JSON.stringify({ packages: { "": { dependencies: declared } } }));
   const env = { ...dirs, PATH: process.env.PATH ?? "/usr/bin:/bin", OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_AUTOUPDATE: "1",
     // Caches of their own: nothing of this machine's speeds an OpenCode up, or is written to.
     npm_config_cache: join(tmp, "npm-cache"), BUN_INSTALL_CACHE_DIR: join(tmp, "bun-cache") };
@@ -108,7 +98,6 @@ exit 0
     });
     const turns = new Map((await readFile(imported, "utf8")).trim().split("\n").map(line => JSON.parse(line)).map(turn => [turn.turn_uuid, turn]));
     const [user, assistant] = [...turns.values()].sort((a, b) => a.seq - b.seq);
-    // OpenCode 1's `run` quotes the prompt it records; the words are what matter here.
     expect([user.role, user.seq, user.harness, user.blocks.length, user.blocks[0].block_type]).toEqual(["user", 0, "opencode", 1, "text"]);
     expect(user.blocks[0].text).toContain(PROMPT);
     expect([assistant.role, assistant.seq, assistant.session_id]).toEqual(["assistant", 1, user.session_id]);
@@ -130,32 +119,17 @@ const basic = (password: string) => ({ authorization: `Basic ${btoa(`opencode:${
 // Whether the server answers well; a request it accepts and holds while it starts is given up on.
 const answers = (url: string, headers: Record<string, string>) => fetch(url, { headers, signal: AbortSignal.timeout(2000) }).then(r => r.ok, () => false);
 
-test.skipIf(!V1)("OpenCode 1: the plugin registers funes and converts a prompted session when it goes idle", async () => {
+test.skipIf(!OPENCODE_BIN)("the plugin registers funes and converts a prompted session when it goes idle", async () => {
   const h = await home(fakeModel());
   const port = freePort();
-  const url = `http://127.0.0.1:${port}`;
-  const auth = { OPENCODE_SERVER_PASSWORD: "smoke" };
-  const headers = basic("smoke");
-  await h.serving([V1!, "serve", "--hostname", "127.0.0.1", "--port", String(port), "--print-logs", "--log-level", "INFO"], auth, async () => {
-    await until(() => answers(`${url}/config`, headers), "OpenCode 1 to serve", 90_000);
-    await h.prompt([V1!, "run", "--attach", url, "--dir", h.project, "--format", "json", "-m", "fake/fake-model", PROMPT], auth);
-    // Registered by the plugin's config hook; OpenCode lists it once it has tried to connect.
-    await until(async () => Object.keys(await (await fetch(`${url}/mcp?directory=${encodeURIComponent(h.project)}`, { headers })).json()).includes("funes"), "funes among the MCP servers");
-    await h.converted();
-  });
-}, 120_000);
-
-test.skipIf(!V2)("OpenCode 2: the plugin registers funes and converts a prompted session when it goes idle", async () => {
-  const h = await home(fakeModel());
-  const port = freePort();
-  await h.serving([V2!, "serve", "--service", "--hostname", "127.0.0.1", "--port", String(port), "--print-logs", "--log-level", "info"], {}, async () => {
+  await h.serving([OPENCODE_BIN!, "serve", "--service", "--hostname", "127.0.0.1", "--port", String(port), "--print-logs", "--log-level", "info"], {}, async () => {
     // The background service registers itself, and the plugin reads sessions through that registration.
     const registration = join(h.env.XDG_STATE_HOME, "opencode/service.json");
-    await until(() => existsSync(registration), "the OpenCode 2 service to register");
+    await until(() => existsSync(registration), "the OpenCode service to register");
     const { url, password } = JSON.parse(await readFile(registration, "utf8"));
     const headers = basic(password);
-    await until(() => answers(`${url}/api/info`, headers), "OpenCode 2 to serve", 90_000);
-    await h.prompt([V2!, "run", "--server", url, "--format", "json", "-m", "fake/fake-model", PROMPT], { OPENCODE_PASSWORD: password });
+    await until(() => answers(`${url}/api/info`, headers), "OpenCode to serve", 90_000);
+    await h.prompt([OPENCODE_BIN!, "run", "--server", url, "--format", "json", "-m", "fake/fake-model", PROMPT], { OPENCODE_PASSWORD: password });
     // Registered by the plugin's MCP transform; OpenCode lists it once it has tried to connect.
     await until(async () => ((await (await fetch(`${url}/api/mcp?directory=${encodeURIComponent(h.project)}`, { headers })).json()).data as Array<{ name: string }>).some(s => s.name === "funes"), "funes among the MCP servers");
     await h.converted();
