@@ -17,6 +17,7 @@ function bound(name: string) {
 function log(line: string) {
   try { appendFileSync(LOG, `${new Date().toISOString()} ${line}\n`); } catch {}
 }
+class Busy extends Error {}
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const funes = bound("bin") || "funes";
@@ -99,12 +100,17 @@ function sync(directory: string, source: Source) {
         }
       }
       if (abort.signal.aborted) return;
+      // Another funes holding the memory is no failure: the turns stay in the spool, the sweep
+      // that wrote them is done, and only the index is tried again. A push waits for it, so it
+      // publishes this sweep's turns.
+      let busy = false;
       if (written) {
-        await index(funes, abort.signal, environment);
-        written = false;
-        log("index: ok");
+        if (await index(funes, abort.signal, environment)) {
+          written = false;
+          log("index: ok");
+        } else busy = true;
       }
-      if (publishing) {
+      if (publishing && !busy) {
         publishing = false;
         await push();
       }
@@ -113,10 +119,11 @@ function sync(directory: string, source: Source) {
         await replace(mark, String(swept));
         swept = 0;
       }
+      if (busy) throw new Busy();
       retry = retryStart;
     } catch (error) {
       if (abort.signal.aborted) return;
-      log(`retry in ${retry}ms: ${reason(error)}`);
+      log(error instanceof Busy ? `index: busy, another funes holds the memory; retry in ${retry}ms` : `retry in ${retry}ms: ${reason(error)}`);
       timer = setTimeout(() => { timer = undefined; wake(); }, retry);
       timer.unref();
       retry = Math.min(retry * 2, 60_000);

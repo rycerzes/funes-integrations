@@ -38,5 +38,7 @@ if (written === undefined) written = await fromDatabase();
 console.log(`imported ${written} OpenCode sessions into ${spool}`);
 if (written) {
   const origin = [process.env.HF_HUB_USER_AGENT_ORIGIN, "funes; agent/opencode"].filter(Boolean).join("; ");
-  await index(read("bin") || "funes", undefined, { HF_HUB_USER_AGENT_ORIGIN: origin });
+  if (!await index(read("bin") || "funes", undefined, { HF_HUB_USER_AGENT_ORIGIN: origin })) {
+    console.log("another funes holds the memory; the sessions stay in the spool for its next index");
+  }
 }

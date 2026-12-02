@@ -42,6 +42,8 @@ const spool = ${JSON.stringify(spool)};
 if (process.argv[2] === "push") { console.log("pushed " + process.argv[3] + " as " + process.env.HF_HUB_USER_AGENT_ORIGIN); process.exit(0); }
 appendFileSync(at("attempts"), JSON.stringify({ args: process.argv.slice(2), files: readdirSync(spool).sort(), origin: process.env.HF_HUB_USER_AGENT_ORIGIN }) + "\\n");
 while (existsSync(at("hold"))) await Bun.sleep(10);
+// Another funes holds the memory while the test says so: funes exits 75 and leaves the spool.
+if (existsSync(at("busy"))) { console.error("another funes memory operation is in progress"); process.exit(75); }
 if (existsSync(at("fail"))) { unlinkSync(at("fail")); console.error("memory busy"); process.exit(1); }
 for (const name of readdirSync(spool)) {
   appendFileSync(at("imported"), readFileSync(spool + "/" + name, "utf8"));
@@ -115,7 +117,8 @@ for (const name of readdirSync(spool)) {
     return async () => { await cleanup?.(); };
   }
   return { tmp, directory, bundle, spool, binary, url: server.url, source, requests, headers, rows, lines, start, mcp,
-    hold: () => writeFile(join(tmp, "hold"), ""), release: () => rm(join(tmp, "hold")), fail: () => writeFile(join(tmp, "fail"), ""),
+    hold: () => writeFile(join(tmp, "hold"), ""), release: () => rm(join(tmp, "hold")),
+    busy: () => writeFile(join(tmp, "busy"), ""), free: () => rm(join(tmp, "busy")), fail: () => writeFile(join(tmp, "fail"), ""),
     setMessages(value: unknown) { current = value; }, failListing() { failList = 1; },
     breakSession(id: string) { broken.add(id); },
     // What OpenCode emits as a session runs, then ends.
@@ -195,6 +198,35 @@ test("a failed funes index is reported with what funes said", async () => {
   expect((await f.lines("attempts"))[0].args).toEqual(["index", "--harness", "opencode"]);
   await expect(index(join(f.tmp, "missing"))).rejects.toThrow();
 });
+
+test("a busy memory is no failure: index says so and leaves the spool", async () => {
+  const f = await fixture();
+  await emit(f.source, "ses_0", f.spool);
+  await f.busy();
+  expect(await index(f.binary)).toBe(false);
+  expect(await readdir(f.spool)).toEqual(["ses_0.funes.jsonl"]);
+  await f.free();
+  expect(await index(f.binary)).toBe(true);
+  expect(await readdir(f.spool)).toEqual([]);
+});
+
+test("with the memory busy, the sweep is marked, the index tried again, and the push waits for it", async () => {
+  const f = await fixture(1, { memory: "acme/kb" });
+  await writeFile(join(f.bundle, "retry-ms"), "20");
+  await f.busy();
+  await f.start();
+  const log = () => readFile(join(f.bundle, "funes-sync.log"), "utf8").catch(() => "");
+  await until(async () => (await f.lines("attempts")).length >= 2);
+  expect(await readdir(join(f.bundle, "swept"))).toEqual(["all"]);
+  expect(await readdir(f.spool)).toEqual(["ses_0.funes.jsonl"]);
+  expect(await log()).toContain("index: busy, another funes holds the memory; retry in 20ms");
+  expect(await log()).not.toContain("exited");
+  expect(await log()).not.toContain("push: start");
+  await f.free();
+  await until(async () => (await f.lines("imported")).length === 2);
+  await until(async () => (await log()).includes("pushed acme/kb"));
+  expect(await log()).toMatch(/index: ok[\s\S]*push: start \(acme\/kb\)/);
+}, 15000);
 
 test("setup registers the MCP server beside the others, sweeps through the service, follows idle events, and its cleanup stops the work", async () => {
   const f = await fixture(2, { memory: "acme/kb" });

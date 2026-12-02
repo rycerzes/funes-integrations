@@ -240,15 +240,23 @@ export async function emit(source: Source, id: string, out: string, records?: st
   return true;
 }
 
+// funes's exit when another funes holds the memory (EX_TEMPFAIL): no failure, the spool is kept
+// for the next run.
+const BUSY = 75;
+
 // One budgeted step of funes over the spool; what it leaves, the next step takes. `env` is added
-// to the caller's own.
+// to the caller's own. False when the memory was busy and nothing was indexed.
 export function index(funes: string, signal?: AbortSignal, env?: Record<string, string>) {
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<boolean>((resolve, reject) => {
     const child = spawn(funes, ["index", "--harness", "opencode"], { stdio: ["ignore", "ignore", "pipe"], signal, env: { ...process.env, ...env } });
     let error = "";
     child.stderr.on("data", chunk => { error += chunk; });
     child.on("error", reject);
-    child.on("close", code => (code === 0 ? resolve() : reject(new Error(`funes index exited ${code}: ${error.trim()}`))));
+    child.on("close", code => {
+      if (code === 0) resolve(true);
+      else if (code === BUSY) resolve(false);
+      else reject(new Error(`funes index exited ${code}: ${error.trim()}`));
+    });
   });
 }
 
