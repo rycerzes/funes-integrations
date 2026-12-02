@@ -1,209 +1,166 @@
-# opencode-funes
+# funes-opencode
 
-A [funes](https://github.com/huggingface/funes) integration for OpenCode: it gives OpenCode
-funes's read tools, keeps your memory current by converting each session into funes's
+An [OpenCode](https://github.com/anomalyco/opencode) plugin that gives OpenCode the funes read
+tools, keeps the memory current by converting each session into funes's
 [turns format](https://github.com/huggingface/funes/blob/main/docs/funes-jsonl.md) as you work,
 and, with a memory bound, publishes it at the session boundaries.
 
-It follows funes's
-[integration contract](https://github.com/huggingface/funes/blob/main/CONTRIBUTING.md#the-integration-contract),
-so it needs funes **1.4.0** or newer; it is developed against **1.9.1**, whose memory binding and
-publishing this README describes. It works with OpenCode 1 (**1.18.29** or newer) and OpenCode 2,
-and is developed against **1.18.31** and **2.2.6**.
+OpenCode runs plugins in a long-lived server process, so the automation is a plugin rather than
+hooks: it sweeps every project's changed sessions when it starts and again after each session goes
+idle, converts them, and runs `funes index --harness opencode`. The plugin registers `funes mcp`
+as OpenCode's MCP server; the agent discovers the tools from funes itself. Unlike the other
+bundles here, it does not push from a turn once the last push is an hour old: it publishes only at
+the boundaries below.
+
+## Platforms
+
+Officially supported on macOS and Linux, with OpenCode 2. There is no `setup.ps1` yet, so funes
+does not install it on Windows.
 
 ## Install
 
-Install the package and hand funes the bundle in it:
+From a checkout of this repository:
 
 ```sh
-npm install -g opencode-funes
-funes add opencode --from "$(npm root -g)/opencode-funes/opencode"
-funes add opencode <user|org>/funes-memory --from "$(npm root -g)/opencode-funes/opencode"
+funes add opencode --from ./opencode
+funes add opencode <user|org>/funes-memory --from ./opencode
 ```
 
-A clone of this repository works the same way: name its `opencode` directory with `--from`.
-
-funes asks you to confirm before it runs files it did not publish — once, until they change.
-The second form first binds this host to a memory, as `funes bind` does: every installed agent
-recalls from it and publishes to it, and `funes add` does the first push there. The first form
-installs on the memory the host is bound to, or the local one when it is bound to none.
+funes asks you to confirm before it runs files it did not publish, once until they change. The
+second form binds a host that is bound to no memory yet, as `funes bind` does, and does the first
+push there; on a host already bound, it takes only the memory the host is bound to, and
+`funes bind <memory>` is the one command that changes it. An install named with `--from` stays as
+it is through `funes update`; run `funes add opencode --from …` again to take a newer checkout.
 
 What the install puts on the machine:
 
 | Where | What |
 | --- | --- |
 | `~/.funes/agents/opencode/` | The bundle, with the records and state it keeps beside it. |
-| `~/.config/opencode/plugins/funes.ts` | One file that loads the plugin from the bundle; under `$XDG_CONFIG_HOME` when that is set. Both OpenCode 1 and 2 load it from there. A file of that name funes did not write is left alone, and the install stops. |
+| `~/.config/opencode/plugins/funes.ts` | One file that loads the plugin from the bundle; under `$XDG_CONFIG_HOME` when that is set. A file of that name funes did not write is left alone, and the install stops. |
 | `~/.funes/spool/opencode/` | Where the plugin writes turns files, and funes drains them. |
 
-Nothing in your `opencode.json` is edited. The plugin registers the MCP server when OpenCode
-loads its configuration, and only when `mcp.funes` is absent:
+Nothing in your `opencode.json` is edited. The plugin registers the MCP server through OpenCode's
+MCP domain, and only when none named `funes` is configured, disabled or custom ones included:
 
 ```json
-{
-  "mcp": {
-    "funes": {
-      "type": "local",
-      "command": ["/path/to/funes", "mcp"],
-      "environment": { "HF_HUB_USER_AGENT_ORIGIN": "funes; agent/opencode" },
-      "enabled": true
-    }
-  }
-}
+{ "type": "local", "command": ["/path/to/funes", "mcp"], "environment": { "HF_HUB_USER_AGENT_ORIGIN": "funes; agent/opencode" } }
 ```
 
 A bound memory follows `mcp` in that command. The environment has funes name itself and OpenCode
-in its Hub requests, as the integrations funes maintains do; an origin OpenCode was started with
-is kept in front, and `funes index` and `funes push` run with the same. Existing MCP entries,
-including a disabled or custom funes server, are preserved. The agent discovers the tools from
-funes itself; the plugin does not restate them. OpenCode 2 has no configuration hook: there the plugin registers
-the same server through the MCP domain, again only when none named `funes` is configured, and
-it shows up as `mcp.servers.funes` in OpenCode 2's terms.
+in its Hub requests, as the other bundles do; an origin OpenCode was started with is kept in front,
+and `funes index` and `funes push` run with the same.
 
-`funes bind <memory>` changes the memory, every installed agent following: funes re-runs this
-setup, which records the memory beside the bundle, and OpenCode takes it at its next start.
-`funes update` leaves an install named with `--from` as it is, so a newer version is the
-package updated and `funes add opencode --from …` run again. Each run of the setup also imports
-every project's history anew — from a running OpenCode, or from OpenCode 2's database when none
-is — and forgets what it had swept, which is how a memory is rebuilt; funes drops the turns it
-holds already. `funes remove opencode` takes the plugin file, the spool and the bundle away,
-and leaves your memory and OpenCode's own sessions untouched.
+Each run of `setup add` also imports every project's history, from a running OpenCode or from its
+database when none is, and forgets what it had swept, which is how a memory is rebuilt; funes drops
+the turns it holds already. Importing needs `bun` on `PATH`; without it, the plugin's next start
+sweeps every project the same way.
+
+## Remove
+
+```sh
+funes remove opencode
+```
+
+Takes the plugin file, the spool and the bundle away. Your memory and OpenCode's own sessions are
+untouched.
+
+## Requirements
+
+- OpenCode 2. Developed against **2.2.6**.
+- funes **1.4.0** or newer, which has the integration contract. Developed against **1.14.0**.
+- [TruffleHog](https://github.com/trufflesecurity/trufflehog) on `PATH` to publish, as
+  `funes push` needs it.
+
+The plugin declares no dependencies: it reads sessions through OpenCode's HTTP API with `fetch`
+and talks to funes through its CLI.
 
 ## What is indexed, and when
 
-When OpenCode 2 starts, and again after each session goes idle, the plugin lists every
-project's sessions, child sessions included, and converts those changed since its last
-sweep — all of them the first time, which is how existing history gets in. A session whose
-hook never fired is caught at the next turn, not only at the next start. OpenCode 1 does the
-same for the project it was opened in. `setup add` also imports what is already stored, from
-a running server or from OpenCode 2's database, and indexes it. Every conversion writes the
-session whole, as `~/.funes/spool/opencode/<session id>.funes.jsonl`, then runs
-`funes index --harness opencode` once for everything written. funes stores the turns it does
-not hold and drops the rest.
+When OpenCode starts, and again after each session goes idle, the plugin lists every project's
+sessions, child sessions included, and converts those changed since its last sweep: all of them
+the first time. A session whose own idle never fired is caught at the next turn, not only at the
+next start. Every conversion writes the session whole, as
+`~/.funes/spool/opencode/<session id>.funes.jsonl`, then runs `funes index --harness opencode`
+once for everything written. funes stores the turns it does not hold and drops the rest.
 
-One message is one turn. Reasoning, text, and tool inputs, outputs and errors are kept.
-A `!` shell command is a tool call named `shell` plus the output OpenCode stored on it.
-A finished compaction is the user's turn, tagged `[compaction]` and `auto` or `manual`, so
-recall can tell the summary from something the user typed. An attachment is a line naming
-the file; a text file of at most 32KiB also has its contents, and an image or other binary
-never does. Unsupported parts are omitted, and a message left with nothing is not a turn.
-Unfinished assistant messages, messages with pending or running tools, and a shell command
-or compaction that has not finished wait for a later idle or sweep. Each turn keeps the
-session's directory as `cwd`, from which funes derives the repo.
-OpenCode 2 stores a message as one object rather than parts, and the same exchange makes the
-same turns: user and synthetic text are the user's turns, an assistant turn's parent is the
-user message before it, and agent, model and location switches and idle markers are not turns.
+One message is one turn. Reasoning, text, and tool inputs, outputs and errors are kept. User and
+synthetic text are the user's turns, and an assistant turn's parent is the user message before it.
+A `!` shell command is a tool call named `shell` plus the output OpenCode stored on it. A finished
+compaction is the user's turn, tagged `[compaction]` and `auto` or `manual`, so recall can tell the
+summary from something the user typed. An attachment is a line naming the file; a text file of at
+most 32KiB also has its contents, and an image or other binary never does. Agent, model and
+location switches and idle markers are not turns, and a message left with nothing is not a turn.
+Unfinished assistant messages, tools still running, and a shell command or compaction that has not
+finished wait for a later idle or sweep. Each turn keeps the session's directory as `cwd`, from
+which funes derives the repo.
 
-OpenCode 1 hands the plugin a client for its server. OpenCode 2 hands it none, so the plugin
-reads sessions through the background service it runs in, whose URL and password the service
-registers in `~/.local/state/opencode/service.json` (under `$XDG_STATE_HOME` when set). A
-standalone server — `opencode serve` in the foreground, an embedded server — writes no
-registration. The plugin then uses the loopback port this process is listening on and the
-password OpenCode was started with, and looks again for two minutes, because the server may
-not be listening yet. If none answers it logs that, and still registers recall. One session
-that OpenCode keeps failing to read is given up on after a few attempts, so it does not hold
-the sweep back; a later edit of that session tries again. A session has gone idle
-when OpenCode 2 reports its execution ended. The service loads one plugin instance
-per project it serves and hands each the whole event stream; any instance may convert any
+OpenCode hands a plugin no client, so the plugin reads sessions through the background service it
+runs in, whose URL and password the service registers in `~/.local/state/opencode/service.json`
+(under `$XDG_STATE_HOME` when set). A standalone server (`opencode serve` in the foreground, an
+embedded server) writes no registration: the plugin then uses the loopback port this process is
+listening on and the password OpenCode was started with. It looks again for two minutes, because
+the server may not be listening yet; if none answers it logs that, and still registers recall. A
+session has gone idle when OpenCode reports its execution ended. The service loads one plugin
+instance per project it serves and hands each the whole event stream; any instance may convert any
 session, and funes drops a turn it already holds.
 
-funes is append-only, and OpenCode's history is not. A turn's `seq` is given once, in the
-order turns are first converted, and the plugin remembers it beside the bundle: a message
-that replaces a reverted one takes the next number, never the reverted one's. Later edits,
-reverts and deletions in OpenCode do not replace or remove what funes already holds. A
-snapshot is not a transaction across concurrent OpenCode edits.
+funes is append-only, and OpenCode's history is not. A turn's `seq` is given once, in the order
+turns are first converted, and the plugin remembers it beside the bundle: a message that replaces a
+reverted one takes the next number, never the reverted one's. Later edits, reverts and deletions in
+OpenCode do not replace or remove what funes already holds.
 
-One conversion or index runs at a time. Repeated idle events coalesce, and those arriving
-during a run remain queued. Errors are logged and retried after 1, 2, 4, ... seconds, capped
-at 60 seconds. A session that still fails after 5 attempts is logged and left until it
-changes. The queue is in memory; a restart sweeps again. Disposal cancels active
-requests, processes and timers.
+One conversion or index runs at a time. Repeated idle events coalesce, and those arriving during a
+run stay queued. Errors are logged beside the bundle, in `funes-sync.log`, and retried after 1, 2,
+4, … seconds, capped at 60. A session OpenCode still fails to read after 5 attempts is left until
+it changes, so it does not hold the sweep back. When another funes holds the memory, `funes index`
+exits 75: that is no failure, the turns stay in the spool, and only the index is tried again. The
+queue is in memory; a restart sweeps again. Disposal cancels active requests, processes and timers.
 
 With a memory bound, the plugin publishes at the boundaries OpenCode gives it, as
-`funes push <memory>`: after a project's startup sweep, which catches up whatever an earlier
-shutdown left behind, and when OpenCode disposes the plugin — OpenCode 1 at the end of
-`opencode run` and when the TUI quits, OpenCode 2's service when it unloads or reloads the plugin
-or shuts down. A conversion that disposal cuts short waits for the next start's sweep, and is
-published after it. The push runs detached, so it outlives OpenCode, and writes what funes says to
-`funes-sync.log` beside the bundle. Publishing needs
-[TruffleHog](https://github.com/trufflesecurity/trufflehog) on `PATH`, and the first push to a
-freshly bound memory is `funes add`'s or `funes bind`'s to make, at a terminal: until one has,
-funes refuses the plugin's and the log says so (the
-[wrong-memory guard](https://github.com/huggingface/funes/blob/main/docs/automation.md#how-it-behaves)).
-Recall on a bound memory also reads what this host has indexed and not pushed yet. Without a
+`funes push <memory>`: after the startup sweep has been indexed, which catches up whatever an
+earlier shutdown left behind, and when OpenCode's service unloads or reloads the plugin or shuts
+down. The push runs detached, so it outlives OpenCode, and writes what funes says to
+`funes-sync.log`. The first push to a freshly bound memory is `funes add`'s or `funes bind`'s to
+make, at a terminal; until one has, funes refuses the plugin's and the log says so (the
+[wrong-memory guard](https://github.com/huggingface/funes/blob/main/docs/push.md)). Without a
 memory, nothing is published.
 
 ## Converting by hand
 
-To convert a project's sessions from a running OpenCode server without the plugin — an
-archive, another machine — write them to a directory of your own and index that:
+To convert sessions from a running OpenCode server without the plugin, write them to a directory of
+your own and index that:
 
 ```sh
-bun install
-bun src/cli.ts backfill \
-  --url http://127.0.0.1:4096 \
-  --directory /absolute/path/to/project \
-  --out /absolute/path/to/turns
+bun opencode/src/cli.ts backfill --url http://127.0.0.1:4096 --all --out /absolute/path/to/turns
 funes index /absolute/path/to/turns
 ```
 
-`--url` and `--out` are required, with an absolute `--directory` or `--all`. `--all` lists
-every project on OpenCode 2; OpenCode 1 needs `--directory`. Standard
-`OPENCODE_SERVER_PASSWORD` and optional `OPENCODE_SERVER_USERNAME` (default `opencode`)
-provide Basic auth; for an OpenCode 2 service the password is the one in its
-`service.json`. It exits nonzero on failure; re-run to retry safely. The turns carry the
-ids the plugin gives them, so a session converted this way and one captured live are one
-session in the memory. Turns are numbered as the session stands, without the plugin's
-record. Neither path writes OpenCode storage or requests model inference.
-
-The CLI tells the two servers apart by `GET /api/info`, which only OpenCode 2 answers. An
-OpenCode 1 server is read through the pinned v1 SDK: session lists grow from 100 to 102400
-until a response is shorter than the requested limit, avoiding timestamp cursor gaps and the
-default 100-session cap, and a saturated ceiling fails explicitly. This relies on OpenCode
-1.18.31's runtime `limit` support, which its v1 TypeScript query declaration omits; message
-fetches have no limit, so OpenCode returns the complete oldest-first list. An OpenCode 2
-server is read through its HTTP API with `fetch`: sessions and messages come in pages of 200
-followed by cursor, messages oldest first. The plugin preserves the supplied client's
-transport and authentication, including in-process servers, and depends on no `@opencode`
-package at runtime.
+`--url` and `--out` are required, with `--all` for every project or an absolute `--directory` for
+one. `OPENCODE_SERVER_PASSWORD` and optional `OPENCODE_SERVER_USERNAME` (default `opencode`) give
+Basic auth; for the background service the password is the one in its `service.json`. It exits
+nonzero on failure, and a re-run is safe. The turns carry the ids the plugin gives them, so a
+session converted this way and one captured live are one session in the memory; they are numbered
+as the session stands, without the plugin's record.
 
 ## Develop
 
 ```sh
-bun install
-bun test
-bun run typecheck
-FUNES_BIN=/path/to/funes bun test    # also has funes check the converter's output
+sh opencode/test/run.sh                         # the bundle's tests, on bun
+FUNES_BIN=$(command -v funes) sh opencode/test/run.sh   # also has funes check the turns files
+sh opencode/scripts/smoke                       # against a real OpenCode, fetched into .smoke/
+(cd opencode && bun install && bun run typecheck)
 ```
 
-Tests run the bundle as funes installs it — copied into a temporary home, its `setup` run
-with the contract's environment — against the real pinned SDK, a local HTTP fixture serving
-either OpenCode's API, a stand-in for the OpenCode 2 plugin context and service registration,
-and an executable standing in for funes at the subprocess boundary. No inference models or
-running funes are required.
+The tests run the bundle as funes installs it, copied into a temporary home with its `setup` run
+under the contract's environment, against a local server speaking OpenCode's API, a stand-in for
+the plugin context and service registration, and an executable standing in for funes. The smoke
+test drives a real OpenCode binary with a fake model through one prompt, until funes is handed the
+session and the `funes` MCP server is listed. `OPENCODE_VERSION` picks the version it fetches,
+`OPENCODE_BIN` names a binary of your own, and `SMOKE_KEEP=1` leaves the temporary home behind.
 
-```sh
-bun run smoke                        # real OpenCode 1 and 2, fetched into .smoke/
-```
+## Credits
 
-The smoke test drives the real binaries of both lines, fetched from npm once by
-`scripts/smoke`: each is installed with the bundle the way funes installs it, given a fake
-model that streams one answer, served in the background, and asked through `opencode run`
-for a prompt, until funes is handed the session and the `funes` MCP server is listed. It
-needs no model and no network beyond the fetch. `OPENCODE_V1` and `OPENCODE_V2` name binaries
-of your own, and `SMOKE_KEEP=1` leaves the temporary homes behind, logs included. Pull
-requests run the tests, the typecheck and the smoke test on Linux and macOS.
-
-To try a working copy in OpenCode itself, on the memory this host is bound to:
-
-```sh
-funes add opencode --from ./opencode
-funes remove opencode
-```
-
-## Release
-
-Releases are driven by semver tags named `v*.*.*`, signed with a key listed in
-`.github/release-allowed-signers` and pointing at a commit on `main`. The release workflow checks
-that the tag, `package.json` and `opencode/manifest.json` agree on the version, runs the tests and
-the typecheck, publishes to npm with provenance, and creates the GitHub release.
+This bundle started as [balcsida/opencode-funes](https://github.com/balcsida/opencode-funes) by
+Dávid Balatoni, imported here with its history. The converter, the plugin, the setup and most of
+the tests are his work.

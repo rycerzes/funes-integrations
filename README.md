@@ -5,6 +5,9 @@ The agent integrations Hugging Face maintains for [funes](https://github.com/hug
 Integrations maintained by their authors live wherever their authors put them;
 [COMMUNITY.md](COMMUNITY.md) is where they are listed.
 
+This fork adds [`opencode`](opencode/), for OpenCode 2, which installs with
+`funes add opencode --from ./opencode`.
+
 ## Layout
 
 One directory per integration, each a bundle as funes's
@@ -62,7 +65,8 @@ directory, as funes's [add docs](https://github.com/huggingface/funes/blob/main/
 describe. Each converter is its bundle's own, and emits the session and turn ids the hooks do. How
 to run it is in the bundle's README: [claude](claude/README.md#converting-by-hand),
 [codex](codex/README.md#converting-by-hand), [hermes](hermes/README.md#converting-by-hand),
-[pi](pi/README.md#converting-by-hand).
+[pi](pi/README.md#converting-by-hand),
+[opencode](opencode/README.md#converting-by-hand).
 
 ### Hugging Face agent-traces datasets
 
